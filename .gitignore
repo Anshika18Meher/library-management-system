@@ -4,7 +4,9 @@ target/
 *.class
 
 # Runtime data written by the app (copy sample-data/library_data.txt to use the demo data)
-library_data.txt
+/library_data.txt
+/library_data.txt.bak
+/library_data.txt.tmp
 
 # IDE files
 .idea/

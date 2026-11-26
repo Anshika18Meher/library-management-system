@@ -1,0 +1,11 @@
+MEMBER|M001|Anshika Meher|anshika@example.com|9876543210|2026-06-01
+MEMBER|M002|Rahul Verma|rahul@example.com|9812345678|2026-07-12
+MEMBER|M003|Priya Nair|priya@example.com|9900112233|2026-08-05
+BOOK|B001|Clean Code|Robert C. Martin|9780132350884|4|3
+BOOK|B002|Introduction to Algorithms|Cormen, Leiserson, Rivest, Stein|9780262046305|2|1
+BOOK|B003|Head First Java|Kathy Sierra, Bert Bates|9781491910771|3|3
+BOOK|B004|Database System Concepts|Silberschatz, Korth, Sudarshan|9780078022159|2|2
+BOOK|B005|The Pragmatic Programmer|Hunt, Thomas|9780201616224|1|0
+TRANSACTION|T001|M001|B001|2026-11-01|2026-11-15|-
+TRANSACTION|T002|M002|B002|2026-11-20|2026-12-04|-
+TRANSACTION|T003|M003|B005|2026-10-20|2026-11-03|2026-11-09
