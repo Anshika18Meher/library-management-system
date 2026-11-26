@@ -167,6 +167,11 @@ that data — `run.sh` does this for you on a fresh checkout.
         └── MainFrame.java           dashboard, tabs, tables, dialogs
 ```
 
+## Project report
+
+The full written report — abstract, requirements, design, implementation, test results, screenshots,
+conclusion and viva questions — is in [`docs/project-report.md`](docs/project-report.md).
+
 ## Data format
 
 One record per line, fields separated by `|`. Literal `|` characters typed by the user are replaced with
