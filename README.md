@@ -23,6 +23,10 @@ Built as a college project demonstrating object-oriented design, `java.io` file 
   (Issued / Returned / Overdue).
 - **Persistence** — every change is written to `library_data.txt` on save and on exit, and reloaded at
   startup.
+- **Loan rules** — 14-day loan, one copy per title per member, at most 3 books on loan at a time.
+- **Data safety** — saves are written to a temporary file and swapped in, so a crash cannot corrupt the
+  data file; a damaged file is copied to `library_data.txt.bak` before anything is overwritten; members
+  and books with open loans cannot be deleted.
 
 ## Screens
 
@@ -185,10 +189,13 @@ already stored.
 
 - **Layered packages** — `model` holds plain data classes and business rules, `data` handles persistence,
   `gui` handles presentation. The GUI never parses the file itself.
-- **Business rules live in the model** — `Book.decrementAvailable()` will not go below zero, and
-  `Transaction.calculateFine()` uses the real return date once a book is back, or "today" while it is out.
+- **Business rules live in the model** — impossible operations throw instead of failing silently:
+  `Book.decrementAvailable()` refuses to go below zero, `Book` rejects impossible copy counts, and
+  `Transaction.markReturned()` rejects a second return or a return before the issue date.
+  `calculateFine()` uses the real return date once a book is back, or "today" while it is out.
 - **Single source of truth** — every table is rebuilt from the in-memory lists through `refreshAll()`, so
-  the dashboard, tables and combo boxes can never disagree.
+  the dashboard, tables and combo boxes can never disagree. On load, available copies are recomputed as
+  *total minus open loans*, so the file can never report stock that the loans contradict.
 - **Swing threading** — the window is created on the Event Dispatch Thread (`SwingUtilities.invokeLater`).
 
 ## Possible next steps

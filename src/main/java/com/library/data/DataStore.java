@@ -8,6 +8,7 @@ import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -36,6 +37,8 @@ public class DataStore {
         public List<Member> members = new ArrayList<>();
         public List<Book> books = new ArrayList<>();
         public List<Transaction> transactions = new ArrayList<>();
+        /** Human-readable notes about lines that could not be read (line number + reason). */
+        public List<String> skipped = new ArrayList<>();
     }
 
     private static String clean(String value) {
@@ -79,8 +82,32 @@ public class DataStore {
               .append(System.lineSeparator());
         }
 
-        Files.write(Paths.get(filePath), sb.toString().getBytes(StandardCharsets.UTF_8),
+        // Write to a temporary file first, then swap it in, so a crash mid-write can never
+        // leave a half-written data file behind.
+        Path target = Paths.get(filePath);
+        Path temp = Paths.get(filePath + ".tmp");
+        Files.write(temp, sb.toString().getBytes(StandardCharsets.UTF_8),
                 StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
+        try {
+            Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (AtomicMoveNotSupportedException ex) {
+            Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    /** Copies the data file to "<file>.bak" (if it exists), so a damaged file is never lost. */
+    public static void backup(String filePath) throws IOException {
+        Path source = Paths.get(filePath);
+        if (Files.exists(source)) {
+            Files.copy(source, Paths.get(filePath + ".bak"), StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    /** Fails a record that does not have the expected number of fields. */
+    private static void requireFields(String[] parts, int expected, String line) {
+        if (parts.length != expected) {
+            throw new IllegalArgumentException("expected " + expected + " fields, found " + parts.length);
+        }
     }
 
     public static LoadedData load(String filePath) throws IOException {
@@ -91,7 +118,9 @@ public class DataStore {
         }
 
         List<String> lines = Files.readAllLines(path, StandardCharsets.UTF_8);
-        for (String line : lines) {
+        for (int i = 0; i < lines.size(); i++) {
+            String line = lines.get(i);
+            int lineNumber = i + 1;
             if (line == null || line.trim().isEmpty()) continue;
             String[] parts = line.split(DELIM, -1);
             if (parts.length == 0) continue;
@@ -100,6 +129,7 @@ public class DataStore {
                 switch (parts[0]) {
                     case MEMBER_TAG:
                         // MEMBER|id|name|email|phone|joinDate
+                        requireFields(parts, 6, line);
                         data.members.add(new Member(
                                 parts[1], parts[2], parts[3], parts[4],
                                 LocalDate.parse(parts[5])
@@ -107,6 +137,7 @@ public class DataStore {
                         break;
                     case BOOK_TAG:
                         // BOOK|id|title|author|isbn|totalCopies|availableCopies
+                        requireFields(parts, 7, line);
                         data.books.add(new Book(
                                 parts[1], parts[2], parts[3], parts[4],
                                 Integer.parseInt(parts[5]), Integer.parseInt(parts[6])
@@ -114,6 +145,7 @@ public class DataStore {
                         break;
                     case TRANSACTION_TAG:
                         // TRANSACTION|id|memberId|bookId|issueDate|dueDate|returnDate
+                        requireFields(parts, 7, line);
                         LocalDate returnDate = parts[6].equals("-") ? null : LocalDate.parse(parts[6]);
                         data.transactions.add(new Transaction(
                                 parts[1], parts[2], parts[3],
@@ -124,9 +156,11 @@ public class DataStore {
                         // unknown line, skip
                         break;
                 }
-            } catch (Exception ex) {
-                // Skip malformed lines rather than crashing the whole load
-                System.err.println("Skipping malformed line: " + line);
+            } catch (IllegalArgumentException | DateTimeParseException ex) {
+                // Skip malformed lines rather than crashing the whole load, but tell the caller
+                data.skipped.add("line " + lineNumber + ": " + ex.getMessage());
+            } catch (ArrayIndexOutOfBoundsException ex) {
+                data.skipped.add("line " + lineNumber + ": not enough fields");
             }
         }
         return data;

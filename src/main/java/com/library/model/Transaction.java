@@ -52,6 +52,15 @@ public class Transaction {
 
     /** Marks this transaction as returned on the given date. */
     public void markReturned(LocalDate returnDate) {
+        if (returnDate == null) {
+            throw new IllegalArgumentException("A return date is required.");
+        }
+        if (this.returnDate != null) {
+            throw new IllegalStateException("This loan was already returned on " + this.returnDate + ".");
+        }
+        if (returnDate.isBefore(issueDate)) {
+            throw new IllegalArgumentException("Return date " + returnDate + " is before the issue date " + issueDate + ".");
+        }
         this.returnDate = returnDate;
     }
 

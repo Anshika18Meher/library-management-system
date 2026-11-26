@@ -10,6 +10,7 @@ import javax.swing.table.DefaultTableModel;
 import java.awt.*;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -21,6 +22,8 @@ import java.util.List;
 public class MainFrame extends JFrame {
 
     private static final String DATA_FILE = "library_data.txt";
+    /** A member may have at most this many books on loan at once. */
+    private static final int MAX_LOANS = 3;
 
     private List<Member> members = new ArrayList<>();
     private List<Book> books = new ArrayList<>();
@@ -29,6 +32,10 @@ public class MainFrame extends JFrame {
     private int memberCounter = 1;
     private int bookCounter = 1;
     private int transactionCounter = 1;
+
+    /** True if the data file could not be read, so it must be backed up before the first save. */
+    private boolean loadFailed = false;
+    private boolean backupDone = false;
 
     // Table models
     private DefaultTableModel memberTableModel;
@@ -52,7 +59,14 @@ public class MainFrame extends JFrame {
         addWindowListener(new java.awt.event.WindowAdapter() {
             @Override
             public void windowClosing(java.awt.event.WindowEvent e) {
-                saveData();
+                if (!saveData()) {
+                    int choice = JOptionPane.showConfirmDialog(MainFrame.this,
+                            "Your changes could not be saved. Exit anyway?", "Unsaved changes",
+                            JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
+                    if (choice != JOptionPane.YES_OPTION) {
+                        return;
+                    }
+                }
                 dispose();
                 System.exit(0);
             }
@@ -69,16 +83,40 @@ public class MainFrame extends JFrame {
             members = data.members;
             books = data.books;
             transactions = data.transactions;
-            memberCounter = extractMaxSuffix(members.stream().map(Member::getMemberId).toArray(String[]::new)) + 1;
-            bookCounter = extractMaxSuffix(books.stream().map(Book::getBookId).toArray(String[]::new)) + 1;
-            transactionCounter = extractMaxSuffix(transactions.stream().map(Transaction::getTransactionId).toArray(String[]::new)) + 1;
-        } catch (Exception ex) {
-            JOptionPane.showMessageDialog(this, "Could not load saved data (starting fresh): " + ex.getMessage(),
+
+            // The loans are the source of truth: available = total - open loans, even if the
+            // stored count in the file disagrees (for example after a hand edit).
+            for (Book b : books) {
+                int openLoans = (int) transactions.stream()
+                        .filter(t -> !t.isReturned() && t.getBookId().equals(b.getBookId())).count();
+                b.syncAvailable(openLoans);
+            }
+
+            // Counters also look at past loans, so a deleted ID is never handed out again.
+            memberCounter = nextCounter(memberIds());
+            bookCounter = nextCounter(bookIds());
+            transactionCounter = nextCounter(transactionIds());
+
+            if (!data.skipped.isEmpty()) {
+                DataStore.backup(DATA_FILE);
+                backupDone = true;
+                JOptionPane.showMessageDialog(this,
+                        data.skipped.size() + " line(s) in " + DATA_FILE + " could not be read and were skipped:\n"
+                                + String.join("\n", data.skipped.subList(0, Math.min(5, data.skipped.size())))
+                                + "\n\nA copy of the original file was saved as " + DATA_FILE + ".bak",
+                        "Damaged data", JOptionPane.WARNING_MESSAGE);
+            }
+        } catch (IOException | RuntimeException ex) {
+            loadFailed = true;
+            JOptionPane.showMessageDialog(this,
+                    "Could not load " + DATA_FILE + ":\n" + ex.getMessage()
+                            + "\n\nThe program starts with an empty library. Your existing file will be "
+                            + "copied to " + DATA_FILE + ".bak before anything is saved.",
                     "Load Warning", JOptionPane.WARNING_MESSAGE);
         }
     }
 
-    private int extractMaxSuffix(String[] ids) {
+    private int nextCounter(List<String> ids) {
         int max = 0;
         for (String id : ids) {
             try {
@@ -86,17 +124,46 @@ public class MainFrame extends JFrame {
                 if (!digits.isEmpty()) {
                     max = Math.max(max, Integer.parseInt(digits));
                 }
-            } catch (Exception ignored) { }
+            } catch (NumberFormatException ignored) {
+                // an ID without a number simply does not affect the counter
+            }
         }
-        return max;
+        return max + 1;
     }
 
-    private void saveData() {
+    private List<String> memberIds() {
+        List<String> ids = new ArrayList<>();
+        members.forEach(m -> ids.add(m.getMemberId()));
+        transactions.forEach(t -> ids.add(t.getMemberId()));
+        return ids;
+    }
+
+    private List<String> bookIds() {
+        List<String> ids = new ArrayList<>();
+        books.forEach(b -> ids.add(b.getBookId()));
+        transactions.forEach(t -> ids.add(t.getBookId()));
+        return ids;
+    }
+
+    private List<String> transactionIds() {
+        List<String> ids = new ArrayList<>();
+        transactions.forEach(t -> ids.add(t.getTransactionId()));
+        return ids;
+    }
+
+    /** Returns true when the data reached the disk. */
+    private boolean saveData() {
         try {
+            if (loadFailed && !backupDone) {
+                DataStore.backup(DATA_FILE);
+                backupDone = true;
+            }
             DataStore.save(DATA_FILE, members, books, transactions);
-        } catch (Exception ex) {
+            return true;
+        } catch (IOException | RuntimeException ex) {
             JOptionPane.showMessageDialog(this, "Failed to save data: " + ex.getMessage(),
                     "Save Error", JOptionPane.ERROR_MESSAGE);
+            return false;
         }
     }
 
@@ -116,8 +183,9 @@ public class MainFrame extends JFrame {
         JPanel bottomBar = new JPanel(new FlowLayout(FlowLayout.RIGHT));
         JButton saveNowBtn = new JButton("Save Now");
         saveNowBtn.addActionListener(e -> {
-            saveData();
-            JOptionPane.showMessageDialog(this, "Data saved to " + DATA_FILE);
+            if (saveData()) {
+                JOptionPane.showMessageDialog(this, "Data saved to " + DATA_FILE);
+            }
         });
         bottomBar.add(saveNowBtn);
         root.add(bottomBar, BorderLayout.SOUTH);
@@ -193,6 +261,7 @@ public class MainFrame extends JFrame {
             public boolean isCellEditable(int row, int column) { return false; }
         };
         JTable table = new JTable(memberTableModel);
+        table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         panel.add(new JScrollPane(table), BorderLayout.CENTER);
 
         JPanel form = new JPanel(new GridBagLayout());
@@ -234,6 +303,24 @@ public class MainFrame extends JFrame {
                 return;
             }
             String id = (String) memberTableModel.getValueAt(row, 0);
+            Member target = members.stream().filter(m -> m.getMemberId().equals(id)).findFirst().orElse(null);
+            if (target == null) {
+                return;
+            }
+            boolean hasOpenLoans = transactions.stream()
+                    .anyMatch(t -> t.getMemberId().equals(id) && !t.isReturned());
+            if (hasOpenLoans) {
+                JOptionPane.showMessageDialog(this,
+                        "\"" + target.getName() + "\" still has books on loan. Return them before removing the member.",
+                        "Member has open loans", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+            int confirm = JOptionPane.showConfirmDialog(this,
+                    "Remove member \"" + target.getName() + "\"?", "Confirm removal",
+                    JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE);
+            if (confirm != JOptionPane.YES_OPTION) {
+                return;
+            }
             members.removeIf(m -> m.getMemberId().equals(id));
             saveData();
             refreshAll();
@@ -260,6 +347,7 @@ public class MainFrame extends JFrame {
             public boolean isCellEditable(int row, int column) { return false; }
         };
         JTable table = new JTable(bookTableModel);
+        table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         panel.add(new JScrollPane(table), BorderLayout.CENTER);
 
         JPanel form = new JPanel(new GridBagLayout());
@@ -285,9 +373,30 @@ public class MainFrame extends JFrame {
                 JOptionPane.showMessageDialog(this, "Title is required.", "Validation", JOptionPane.WARNING_MESSAGE);
                 return;
             }
-            String id = String.format("B%03d", bookCounter++);
+            String isbn = isbnField.getText().trim();
             int copies = (Integer) copiesSpinner.getValue();
-            Book b = new Book(id, title, authorField.getText().trim(), isbnField.getText().trim(), copies);
+
+            Book existing = isbn.isEmpty() ? null
+                    : books.stream().filter(b -> isbn.equals(b.getIsbn())).findFirst().orElse(null);
+            if (existing != null) {
+                int choice = JOptionPane.showConfirmDialog(this,
+                        "\"" + existing.getTitle() + "\" already uses this ISBN. Add " + copies
+                                + (copies == 1 ? " more copy" : " more copies") + " to it?",
+                        "Duplicate ISBN", JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE);
+                if (choice == JOptionPane.YES_OPTION) {
+                    existing.addCopies(copies);
+                    titleField.setText("");
+                    authorField.setText("");
+                    isbnField.setText("");
+                    copiesSpinner.setValue(1);
+                    saveData();
+                    refreshAll();
+                }
+                return;
+            }
+
+            String id = String.format("B%03d", bookCounter++);
+            Book b = new Book(id, title, authorField.getText().trim(), isbn, copies);
             books.add(b);
             titleField.setText("");
             authorField.setText("");
@@ -305,6 +414,24 @@ public class MainFrame extends JFrame {
                 return;
             }
             String id = (String) bookTableModel.getValueAt(row, 0);
+            Book target = books.stream().filter(b -> b.getBookId().equals(id)).findFirst().orElse(null);
+            if (target == null) {
+                return;
+            }
+            boolean hasOpenLoans = transactions.stream()
+                    .anyMatch(t -> t.getBookId().equals(id) && !t.isReturned());
+            if (hasOpenLoans) {
+                JOptionPane.showMessageDialog(this,
+                        "\"" + target.getTitle() + "\" is still on loan. Return it before removing the book.",
+                        "Book has open loans", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+            int confirm = JOptionPane.showConfirmDialog(this,
+                    "Remove book \"" + target.getTitle() + "\"?", "Confirm removal",
+                    JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE);
+            if (confirm != JOptionPane.YES_OPTION) {
+                return;
+            }
             books.removeIf(b -> b.getBookId().equals(id));
             saveData();
             refreshAll();
@@ -351,6 +478,22 @@ public class MainFrame extends JFrame {
                         "Unavailable", JOptionPane.WARNING_MESSAGE);
                 return;
             }
+            boolean alreadyBorrowed = transactions.stream().anyMatch(t -> t.getMemberId().equals(m.getMemberId())
+                    && t.getBookId().equals(b.getBookId()) && !t.isReturned());
+            if (alreadyBorrowed) {
+                JOptionPane.showMessageDialog(this,
+                        m.getName() + " already has a copy of \"" + b.getTitle() + "\" on loan.",
+                        "Already borrowed", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+            long openLoans = transactions.stream()
+                    .filter(t -> t.getMemberId().equals(m.getMemberId()) && !t.isReturned()).count();
+            if (openLoans >= MAX_LOANS) {
+                JOptionPane.showMessageDialog(this,
+                        m.getName() + " already has " + MAX_LOANS + " books on loan. Return one first.",
+                        "Loan limit", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
             String txnId = String.format("T%03d", transactionCounter++);
             Transaction t = new Transaction(txnId, m.getMemberId(), b.getBookId(), LocalDate.now());
             transactions.add(t);
@@ -376,6 +519,7 @@ public class MainFrame extends JFrame {
         JLabel fineInfoLbl = new JLabel(" ");
         gbc2.gridx = 0; gbc2.gridy = 1; gbc2.gridwidth = 2;
         returnPanel.add(fineInfoLbl, gbc2);
+        this.fineInfoLblRef = fineInfoLbl;
 
         JButton returnBtn = new JButton("Return Book");
         returnBtn.addActionListener(e -> {
@@ -400,10 +544,21 @@ public class MainFrame extends JFrame {
         gbc2.gridx = 0; gbc2.gridy = 2; gbc2.gridwidth = 2;
         returnPanel.add(returnBtn, gbc2);
 
-        // Update combos whenever tabs are shown - simplest approach: refresh on selection change too
-        memberCombo.addPopupMenuListener(new PopupRefreshListener(() -> populateMemberCombo(memberCombo)));
-        bookCombo.addPopupMenuListener(new PopupRefreshListener(() -> populateBookCombo(bookCombo)));
-        openTxnCombo.addPopupMenuListener(new PopupRefreshListener(() -> populateOpenTxnCombo(openTxnCombo)));
+        // Show the book and member names for an open loan instead of the raw IDs.
+        openTxnCombo.setRenderer(new DefaultListCellRenderer() {
+            @Override
+            public Component getListCellRendererComponent(JList<?> list, Object value, int index,
+                                                          boolean isSelected, boolean cellHasFocus) {
+                super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus);
+                if (value instanceof Transaction) {
+                    Transaction t = (Transaction) value;
+                    setText(bookTitle(t.getBookId()) + " — " + memberName(t.getMemberId())
+                            + " (due " + t.getDueDate() + ")");
+                }
+                return this;
+            }
+        });
+        openTxnCombo.addActionListener(e -> updateFineHint());
 
         panel.add(issuePanel);
         panel.add(returnPanel);
@@ -420,6 +575,24 @@ public class MainFrame extends JFrame {
     private JComboBox<Member> memberComboRef;
     private JComboBox<Book> bookComboRef;
     private JComboBox<Transaction> openTxnComboRef;
+    private JLabel fineInfoLblRef;
+
+    /** Shows the fine that would be charged if the selected open loan were returned today. */
+    private void updateFineHint() {
+        if (fineInfoLblRef == null || openTxnComboRef == null) {
+            return;
+        }
+        Transaction t = (Transaction) openTxnComboRef.getSelectedItem();
+        if (t == null) {
+            fineInfoLblRef.setText("No open loans.");
+            return;
+        }
+        LocalDate today = LocalDate.now();
+        long lateDays = t.daysOverdue(today);
+        fineInfoLblRef.setText(lateDays > 0
+                ? String.format("Late by %d day(s) — fine so far: %.2f", lateDays, t.calculateFine(today))
+                : "Within the loan period — no fine if returned today.");
+    }
 
     private void populateMemberCombo(JComboBox<Member> combo) {
         Object selected = combo.getSelectedItem();
@@ -440,18 +613,6 @@ public class MainFrame extends JFrame {
         combo.removeAllItems();
         for (Transaction t : transactions) if (!t.isReturned()) combo.addItem(t);
         if (selected != null) combo.setSelectedItem(selected);
-    }
-
-    /** Small helper: refresh a combo's contents right before its dropdown opens. */
-    private static class PopupRefreshListener implements javax.swing.event.PopupMenuListener {
-        private final Runnable refreshAction;
-        PopupRefreshListener(Runnable refreshAction) { this.refreshAction = refreshAction; }
-        @Override
-        public void popupMenuWillBecomeVisible(javax.swing.event.PopupMenuEvent e) { refreshAction.run(); }
-        @Override
-        public void popupMenuWillBecomeInvisible(javax.swing.event.PopupMenuEvent e) { }
-        @Override
-        public void popupMenuCanceled(javax.swing.event.PopupMenuEvent e) { }
     }
 
     // ---------- Transactions tab ----------
@@ -566,6 +727,9 @@ public class MainFrame extends JFrame {
         // Combos
         if (memberComboRef != null) populateMemberCombo(memberComboRef);
         if (bookComboRef != null) populateBookCombo(bookComboRef);
-        if (openTxnComboRef != null) populateOpenTxnCombo(openTxnComboRef);
+        if (openTxnComboRef != null) {
+            populateOpenTxnCombo(openTxnComboRef);
+            updateFineHint();
+        }
     }
 }
