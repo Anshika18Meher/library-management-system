@@ -45,6 +45,70 @@ Built as a college project demonstrating object-oriented design, `java.io` file 
 | Persistence to a local file | `com.library.data.DataStore` (pipe-delimited text, UTF-8) |
 | Clean GUI | Nimbus look-and-feel, dashboard cards, colour-coded status column |
 
+## Class diagram
+
+The domain model is three plain classes; a `Transaction` links one `Member` to one `Book` by ID, which is
+what makes the "relational system" in the brief work.
+
+```mermaid
+classDiagram
+    class Member {
+        -String memberId
+        -String name
+        -String email
+        -String phone
+        -LocalDate joinDate
+        +getName() String
+        +getJoinDate() LocalDate
+    }
+
+    class Book {
+        -String bookId
+        -String title
+        -String author
+        -String isbn
+        -int totalCopies
+        -int availableCopies
+        +isAvailable() boolean
+        +decrementAvailable()
+        +incrementAvailable()
+        +addCopies(int count)
+    }
+
+    class Transaction {
+        -String transactionId
+        -String memberId
+        -String bookId
+        -LocalDate issueDate
+        -LocalDate dueDate
+        -LocalDate returnDate
+        +isReturned() boolean
+        +markReturned(LocalDate date)
+        +daysOverdue(LocalDate asOf) long
+        +calculateFine(LocalDate asOf) double
+        +isCurrentlyOverdue(LocalDate today) boolean
+    }
+
+    class DataStore {
+        +load(path) List
+        +save(path, members, books, transactions)
+    }
+
+    class MainFrame {
+        -List~Member~ members
+        -List~Book~ books
+        -List~Transaction~ transactions
+        +refreshAll()
+    }
+
+    MainFrame --> Member
+    MainFrame --> Book
+    MainFrame --> Transaction
+    MainFrame --> DataStore
+    Transaction "0..*" --> "1" Member : memberId
+    Transaction "0..*" --> "1" Book : bookId
+```
+
 ## Getting started
 
 **Requirements:** JDK 17 or newer (developed and tested on JDK 21).
